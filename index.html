@@ -429,7 +429,7 @@ const downloads={save:async({filename,data})=>{const b=data instanceof Blob?data
 
 /* ---------- ChatGPT ---------- */
 const K={key:"triade-oai-key",model:"triade-oai-model",img:"triade-oai-img",mode:"triade-oai-mode"};
-const cfg=()=>({key:localStorage.getItem(K.key)||"",model:localStorage.getItem(K.model)||"gpt-6.2-sol",img:localStorage.getItem(K.img)||"gpt-image-2.6-flare",mode:localStorage.getItem(K.mode)||"manual"});
+const cfg=()=>({key:localStorage.getItem(K.key)||"",model:localStorage.getItem(K.model)||"gpt-6.2-sol",img:localStorage.getItem(K.img)||"gpt-image-2.6-flare",mode:(localStorage.getItem(K.key)?"api":"manual")});
 window.__gpt={cfg,K};
 const flat=p=>Array.isArray(p)?p.map(m=>(m.role==="user"?"":m.role==="assistant"?"[Resposta anterior]\n":"")+m.content).join("\n\n"):String(p);
 const toDataURL=b=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result);f.onerror=rej;f.readAsDataURL(b)});
@@ -462,16 +462,19 @@ function viaManual(prompt,opts){
   el.querySelector("#gmX").onclick=()=>{close();reject({code:"cancelled"})};
  });
 }
-async function sample(prompt,opts={}){const c=cfg();if(c.mode==="api"&&c.key)return viaAPI(prompt,opts,c);return viaManual(prompt,opts)}
+const __needKey=()=>{try{location.hash="#ajustes";const t=document.getElementById("toast");if(t){t.textContent="Cole a chave da OpenAI aqui em Ajustes para o ChatGPT trabalhar dentro do app.";t.classList.add("on");setTimeout(()=>t.classList.remove("on"),4000)}}catch(e){}return {code:"no_key",message:"Coloque a chave da OpenAI em Ajustes."}};
+const __badModel=e=>/model|does not exist|not found/i.test(String(e?.message||""));
+async function sample(prompt,opts={}){let c=cfg();if(!c.key)throw __needKey();try{return await viaAPI(prompt,opts,c)}catch(e){if(e?.code==="api_error"&&__badModel(e)&&window.__gptPick){await __gptPick(true);return viaAPI(prompt,opts,cfg())}throw e}}
 sample.limits=async()=>({images:true});
 window.__gptImage=async(prompt,blobs,size)=>{
- const c=cfg();if(!c.key)throw {code:"no_key"};
+ let c=cfg();if(!c.key)throw __needKey();
+ for(let k=0;k<2;k++){c=cfg();
  const fd=new FormData();fd.append("model",c.img);fd.append("prompt",prompt);fd.append("size",size||"1024x1536");fd.append("quality","high");
  blobs.forEach((b,i)=>fd.append("image[]",b,`ref-${i+1}.${(b.type||"").includes("png")?"png":"jpg"}`));
  const r=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{"Authorization":"Bearer "+c.key},body:fd});
- const j=await r.json().catch(()=>({}));if(!r.ok)throw {code:"api_error",message:j?.error?.message||("Erro "+r.status)};
+ const j=await r.json().catch(()=>({}));if(!r.ok){const e={code:"api_error",message:j?.error?.message||("Erro "+r.status)};if(k===0&&__badModel(e)&&window.__gptPick){await __gptPick(true);continue}throw e}
  const b64=j.data?.[0]?.b64_json;if(!b64)throw {code:"api_error",message:"Sem imagem na resposta"};
- return b64Blob(b64,"image/png");
+ return b64Blob(b64,"image/png");}
 };
 
 /* ---------- backup ---------- */
@@ -2437,11 +2440,11 @@ function imagensTab(c){
    <label class="w">Detalhe extra (opcional)<input data-io="extra" value="${esc(o.extra)}" placeholder="Ex.: segurando a baqueta, mesa posta ao fundo"></label>
   </form></div>
  </div><div class="stack">
-  <div class="box"><h3>3. Pedido pronto para o gerador de imagem</h3>
-   <ol class="howto"><li>Abra o ChatGPT ou o Gemini.</li><li>Anexe ${o.prods.length+o.mods.length} foto(s), nesta ordem: ${[...o.prods.map((id,i)=>`<a href="${esc(__blob(id))}" target="_blank" rel="noopener">produto ${i+1}</a>`),...o.mods.map((id,i)=>`<a href="${esc(__blob(id))}" target="_blank" rel="noopener">modelo ${i+1}</a>`)].join(" · ")||"escolha as fotos no passo 1"}.</li><li>Cole o pedido abaixo e envie.</li></ol>
+  <div class="box"><h3>3. Gerar a imagem aqui</h3>
+   <div class="bar" style="margin:0 0 10px"><button class="btn pri big" data-imgapi="${esc(c.id)}">Gerar aqui com o ChatGPT</button></div><details class="prev"><summary>Ver o pedido</summary><ol class="howto" hidden><li>Abra o ChatGPT ou o Gemini.</li><li>Anexe ${o.prods.length+o.mods.length} foto(s), nesta ordem: ${[...o.prods.map((id,i)=>`<a href="${esc(__blob(id))}" target="_blank" rel="noopener">produto ${i+1}</a>`),...o.mods.map((id,i)=>`<a href="${esc(__blob(id))}" target="_blank" rel="noopener">modelo ${i+1}</a>`)].join(" · ")||"escolha as fotos no passo 1"}.</li><li>Cole o pedido abaixo e envie.</li></ol>
    <div class="out prompt" id="imgP">${esc(P)}</div>
-   <div class="bar" style="margin:10px 0 0"><button class="btn pri" data-imgcopy="main">Copiar pedido</button><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">Abrir ChatGPT</a><a class="btn" href="https://gemini.google.com/app" target="_blank" rel="noopener">Abrir Gemini</a>${__gpt.cfg().mode==="api"&&__gpt.cfg().key&&o.prod?`<button class="btn pri" data-imgapi="${esc(c.id)}">Gerar aqui pela API do ChatGPT</button>`:""}</div>
-   <details class="prev"><summary>Se der errado, peça a correção</summary><div class="fixes">${[["conferir","Conferir a imagem com as originais"],["rosto","O rosto mudou"],["produto","O produto mudou"],["pele","Pele artificial"]].map(([k,l])=>`<div><b>${l}</b><p>${esc(F[k])}</p><button class="btn sm" data-imgcopy="${k}">Copiar correção</button></div>`).join("")}</div></details>
+   </details>
+   <details class="prev"><summary>Se der errado, gere de novo corrigindo</summary><div class="fixes">${[["rosto","O rosto mudou"],["produto","O produto mudou"],["pele","Pele artificial"]].map(([k,l])=>`<div><b>${l}</b><p>${esc(F[k])}</p><button class="btn sm pri" data-imgapi="${esc(c.id)}|${k}">Gerar de novo corrigindo</button></div>`).join("")}</div></details>
    <div class="ckbox"><b>Antes de aprovar, confira</b><ul><li>O rosto é o mesmo da foto original?</li><li>O produto é idêntico (formato, cor, detalhes)?</li><li>Mãos, pés e dedos estão certos?</li><li>A pele parece real?</li><li>Não tem texto nem marca estranha?</li></ul></div>
   </div>
   <div class="box"><h3>4. Imagens aprovadas <span class="note">${gen.length}</span></h3>${assets?`<label class="btn upl">Subir imagem gerada aprovada<input type="file" accept="image/*" multiple hidden data-imgup="${esc(c.id)}:gerada"></label>`:""}
@@ -2504,9 +2507,9 @@ function imgAgent(c){
   <div class="bar" style="margin:8px 0 0">${sample?`<button class="btn" data-iaai="${esc(c.id)}">Escrever o prompt com a IA</button>`:""}${o.edit?`<button class="btn ghost" data-iareset="${esc(c.id)}">Voltar ao prompt automático</button>`:""}</div>
  </div>
  <div class="box"><h3>4. Gerar a imagem</h3>
-  ${iaApiOn()?`<p class="note" style="margin-top:0">O ChatGPT gera aqui dentro, com as ${sel.length} referências escolhidas. Leva cerca de 1 minuto. A imagem vai para a pasta do cliente, em Imagens geradas.</p><div class="bar" style="margin:0 0 10px"><button class="btn pri" data-iagen="${esc(c.id)}">Gerar aqui com o ChatGPT</button></div>${o.ultima?`<figure class="iares"><img alt="Imagem gerada" src="${esc(__blob(o.ultima))}"><figcaption class="note">Confira rosto, produto e marca. Se não gostar, ajuste o prompt e gere de novo.</figcaption></figure>`:""}<details><summary class="note">Ou gerar no ChatGPT do navegador</summary>`:""}
+  ${iaApiOn()?`<p class="note" style="margin-top:0">O ChatGPT gera aqui dentro, com as ${sel.length} referências escolhidas. Leva cerca de 1 minuto. A imagem vai para a pasta do cliente, em Imagens geradas.</p><div class="bar" style="margin:0 0 10px"><button class="btn pri" data-iagen="${esc(c.id)}">Gerar aqui com o ChatGPT</button></div>${o.ultima?`<figure class="iares"><img alt="Imagem gerada" src="${esc(__blob(o.ultima))}"><figcaption class="note">Confira rosto, produto e marca. Se não gostar, ajuste o prompt e gere de novo.</figcaption></figure>`:""}<div hidden>`:""}
   <ol class="howto"><li>Toque em <b>Copiar e abrir o ChatGPT</b>.</li><li>Anexe ${sel.length?`as ${sel.length} referências, nesta ordem (toque para baixar): ${sel.map((r,i)=>`<a href="${esc(__blob(r.id))}" download="${i+1}-${esc(r.nome||"ref")}" target="_blank" rel="noopener">${i+1}</a>`).join(" · ")}`:"as referências"}.</li><li>Cole e envie. Quando ficar boa, salve a imagem aqui em <b>Imagens aprovadas</b> na pasta do cliente.</li></ol>
-  <div class="bar" style="margin:8px 0 0"><a class="btn pri" data-iacopy="${esc(c.id)}" href="https://chatgpt.com/" target="_blank" rel="noopener">Copiar e abrir o ChatGPT</a><a class="btn" data-iacopy="${esc(c.id)}" href="https://gemini.google.com/app" target="_blank" rel="noopener">Copiar e abrir o Gemini</a></div>${iaApiOn()?"</details>":""}
+  <div class="bar" style="margin:8px 0 0"><a class="btn pri" data-iacopy="${esc(c.id)}" href="https://chatgpt.com/" target="_blank" rel="noopener">Copiar e abrir o ChatGPT</a><a class="btn" data-iacopy="${esc(c.id)}" href="https://gemini.google.com/app" target="_blank" rel="noopener">Copiar e abrir o Gemini</a></div>${iaApiOn()?"</div>":""}
  </div></div></div>`;
 }
 const iaApiOn=()=>!!(window.__gptImage&&window.__gpt&&__gpt.cfg().mode==="api"&&__gpt.cfg().key);
@@ -2571,7 +2574,7 @@ async function sendPedido(tipo,extra){
  return id;
 }
 const pedBox=()=>`<div class="pedok"><b>Pedido enviado para a fila do Claude.</b><p>Agora é só mandar esta mensagem no chat do Projeto <b>Social Mídia</b>. O Claude faz tudo (pesquisando tendências na internet, quando precisar), e a resposta aparece aqui e na pasta do cliente.</p><div class="msgcp"><code>${esc(PEDMSG)}</code><button class="btn sm pri" data-pedcopy="1">Copiar mensagem</button></div></div>`;
-function filaBox(){
+function filaBox(){return "";
  const L=S.pedidos.filter(p=>p.status!=="Feito").sort((a,b)=>(a.criado||"").localeCompare(b.criado||""));
  if(!L.length)return "";
  const lab=p=>p.tipo==="agente"?agent(p.agente).n:p.tipo==="estudio-plano"?"Estúdio · montar vídeo":p.tipo==="estudio-sugestao"?"Estúdio · sugerir modelos":p.tipo==="estudio-referencias"?"Estúdio · referências":"Pedido";
@@ -2607,11 +2610,11 @@ function bindGpt(){
  const bi=$("bkImp");if(bi)bi.onchange=async()=>{const f=bi.files[0];if(!f)return;try{const n=await __backup.import(f);toast(`Backup restaurado (${n} registros).`);setTimeout(()=>location.reload(),900)}catch(e){toast("Arquivo de backup inválido.")}};
 }
 async function imgApi(cid){
- const c=cliOf(cid),o=UI.img[cid];if(!c||!o?.prod){toast("Escolha a foto do produto.");return}
+ const fx=String(cid).split("|");cid=fx[0];const c=cliOf(cid),o=UI.img[cid];if(!c||!o||!(imgN(o).prods.length||o.mods.length)){toast("Escolha pelo menos uma foto no passo 1.");return}
  const btn=document.querySelector("[data-imgapi]");if(btn){btn.disabled=true;btn.textContent="Gerando a imagem… (pode levar 1 minuto)"}
  try{const blobs=[];for(const id of [...imgN(o).prods,...o.mods]){blobs.push(await (await fetch(__blob(id))).blob())}
   const size=o.fmt==="1:1"?"1024x1024":"1024x1536";
-  const img=await __gptImage(imgPrompt(c,o),blobs,size);
+  const img=await __gptImage(imgPrompt(c,o)+(fx[1]?"\n\nCORREÇÃO OBRIGATÓRIA\n"+imgFix(o)[fx[1]]:""),blobs,size);
   const r=await assets.upload(new File([img],`gerada-${Date.now()}.png`,{type:"image/png"}));
   const cc=cliOf(cid);await patch("clientes",cc,{refs:[...(cc.refs||[]),{id:r.id,nome:`Gerada ${new Date().toLocaleString("pt-BR")}`,tipo:"image/png",cat:"Imagens geradas",papel:"gerada"}]});
   toast("Imagem gerada e salva em Imagens aprovadas. Confira o rosto e o calçado; se não aprovar, remova.");

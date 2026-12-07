@@ -1,5 +1,5 @@
 /* TRÍADE Studio: funciona sem internet e se atualiza sozinho. Os dados ficam no aparelho (IndexedDB), não aqui. */
-const V="triade-d7f600ede0";
+const V="triade-88d8d8cdd8";
 const FILES=["./","./index.html","./manifest.webmanifest","./icon-192.png","./icon-512.png","./apple-touch-icon.png"];
 self.addEventListener("install",e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith("triade-")&&k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
