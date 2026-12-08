@@ -437,7 +437,7 @@ async function viaAPI(prompt,opts,c){
  const msgs=Array.isArray(prompt)?prompt.map(m=>({role:m.role==="assistant"?"assistant":"user",content:String(m.content)})):[{role:"user",content:String(prompt)}];
  const imgs=(opts&&opts.images)||[];
  if(imgs.length){const last=msgs[msgs.length-1];const parts=[{type:"text",text:last.content}];for(const b of imgs.slice(0,4))parts.push({type:"image_url",image_url:{url:await toDataURL(b)}});last.content=parts}
- const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+c.key},body:JSON.stringify({model:c.model,messages:msgs})});
+ const r=await __oaiFetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+c.key},body:JSON.stringify({model:c.model,messages:msgs})});
  const j=await r.json().catch(()=>({}));
  if(!r.ok)throw {code:r.status===429?"rate_limited":r.status===401?"bad_key":"api_error",message:j?.error?.message||("Erro "+r.status)};
  const text=j.choices?.[0]?.message?.content||"";opts?.onText?.({text});return {text};
@@ -471,7 +471,7 @@ window.__gptImage=async(prompt,blobs,size)=>{
  for(let k=0;k<2;k++){c=cfg();
  const fd=new FormData();fd.append("model",c.img);fd.append("prompt",prompt);fd.append("size",size||"1024x1536");fd.append("quality","high");
  blobs.forEach((b,i)=>fd.append("image[]",b,`ref-${i+1}.${(b.type||"").includes("png")?"png":"jpg"}`));
- const r=await fetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{"Authorization":"Bearer "+c.key},body:fd});
+ const r=await __oaiFetch("https://api.openai.com/v1/images/edits",{method:"POST",headers:{"Authorization":"Bearer "+c.key},body:fd});
  const j=await r.json().catch(()=>({}));if(!r.ok){const e={code:"api_error",message:j?.error?.message||("Erro "+r.status)};if(k===0&&__badModel(e)&&window.__gptPick){await __gptPick(true);continue}throw e}
  const b64=j.data?.[0]?.b64_json;if(!b64)throw {code:"api_error",message:"Sem imagem na resposta"};
  return b64Blob(b64,"image/png");}
@@ -564,8 +564,15 @@ async function pick(force){const key=g(K.key);if(!key)return null;if(!force&&g(K
 window.__gptPick=pick;
 if(g(K.key)&&!g(K.mode))s(K.mode,"api");
 setTimeout(()=>{if(g(K.key))pick(false)},1500);
+window.__oaiFetch=async(url,init)=>{
+ for(let k=0;;k++){const r=await fetch(url,init);if(r.status!==429)return r;
+  const j=await r.clone().json().catch(()=>({}));const e=j?.error||{};
+  if(e.code==="insufficient_quota"||e.type==="insufficient_quota"||/quota|billing|credit/i.test(e.message||""))throw {code:"no_credit",message:"Sua conta da OpenAI está sem crédito. Coloque crédito em platform.openai.com/settings/organization/billing e tente de novo."};
+  if(k>=3)throw {code:"rate_limited",message:"A OpenAI pediu para esperar um pouco (muitos pedidos seguidos). Tente de novo em 1 minuto."};
+  const ra=parseFloat(r.headers.get("retry-after"))||0;await new Promise(z=>setTimeout(z,Math.min(20,Math.max(ra,[3,8,15][k]))*1000));}
+};
 window.__gptWeb=async(prompt)=>{const key=g(K.key);if(!key)throw {code:"no_key"};
- const r=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:g(K.model)||"gpt-5.5",tools:[{type:"web_search"}],input:String(prompt)})});
+ const r=await __oaiFetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:g(K.model)||"gpt-5.5",tools:[{type:"web_search"}],input:String(prompt)})});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw {code:r.status===401?"bad_key":"api_error",message:j?.error?.message||("Erro "+r.status)};
  const text=j.output_text||(j.output||[]).flatMap(o=>(o.content||[]).map(c=>c.text||"")).join("\n").trim();return {text}};
 })();
@@ -2757,7 +2764,7 @@ async function runAgent(){
   const eid=a.id+"-"+Date.now().toString(36);
   await put("entregas",eid,{agente:a.id,cliente:UI.agCli,producao:UI.agProd,titulo:brief.split("\n")[0].slice(0,80),pedido:brief,texto:r.text,status:"Nova",criado:now(),...(ho?{origem:ho.entId||"",origemAg:ho.from}:{})}).catch(()=>{});UI.handoff=null;
   UI.lastEnt=eid;UI.redo="";UI.redoWhy="";
- }catch(e){UI.out=e?.code==="cancelled"?"Pedido cancelado.":e?.code==="bad_key"?"Chave da API inválida. Confira em Ajustes.":e?.code==="not_granted"?"Pedido cancelado.":e?.code==="rate_limited"?"O ChatGPT recusou por limite de uso. Tente de novo em instantes ou use o modo copiar e colar.":"Não foi possível concluir agora. Tente de novo."}
+ }catch(e){UI.out=e?.code==="cancelled"?"Pedido cancelado.":e?.code==="bad_key"?"Chave da API inválida. Confira em Ajustes.":e?.code==="not_granted"?"Pedido cancelado.":e?.code==="rate_limited"||e?.code==="no_credit"?(e?.message||"A OpenAI pediu para esperar um pouco. Tente de novo em 1 minuto."):(e?.message?"Não deu certo: "+e.message:"Não foi possível concluir agora. Tente de novo.")}
  UI.busy=false;render();
 }
 function bindAgent(){
@@ -2826,7 +2833,7 @@ async function askClaude(text,shown){
  const box=$("chatBox"),live=document.createElement("div");live.className="msg a";live.textContent="Conferindo…";box.insertBefore(live,box.lastElementChild);
  const msgs=UI.chat.filter(m=>m.role!=="tool").map((m,i)=>({role:m.role,content:i===0?sys()+"\n\n"+m.content:m.content}));
  try{const r=await sample(msgs,{tools:TOOLS,modelTier:"complex",cache:false,onText:({text})=>{live.textContent=text;const c=$("main");c.scrollTop=c.scrollHeight}});UI.chat.push({role:"assistant",content:r.text})}
- catch(e){UI.chat.push({role:"assistant",content:e?.code==="rate_limited"?"Muitos pedidos seguidos. Tente de novo em instantes.":e?.code==="not_granted"?"Pedido cancelado.":"Não consegui concluir agora. Tente de novo."})}
+ catch(e){UI.chat.push({role:"assistant",content:e?.code==="rate_limited"||e?.code==="no_credit"?(e?.message||"Muitos pedidos seguidos. Tente de novo em instantes."):e?.code==="not_granted"?"Pedido cancelado.":"Não consegui concluir agora. Tente de novo."})}
  UI.busy=false;render();
 }
 
