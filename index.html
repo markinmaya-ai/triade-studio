@@ -448,15 +448,15 @@ function viaManual(prompt,opts){
   const text=flat(prompt)+(opts&&opts.tools?"\n\n(Responda em texto. Você não altera o app diretamente: diga ao Marcos o que fazer.)":"");
   const imgs=(opts&&opts.images)||[];
   const el=document.getElementById("gptModal"),urls=imgs.map(b=>URL.createObjectURL(b));
-  const q=text.length<6000?"https://chatgpt.com/?q="+encodeURIComponent(text):"https://chatgpt.com/";
-  el.querySelector(".gm-body").innerHTML=`<ol class="gm-steps"><li><b>Clique em "Copiar e abrir o ChatGPT".</b> O pedido completo (com os dados do cliente, as regras da TRÍADE e o radar de tendências) já vai copiado.</li>${urls.length?`<li><b>Anexe ${urls.length===1?"esta imagem":"estas "+urls.length+" imagens"}</b> no ChatGPT (baixe clicando):<div class="gm-imgs">${urls.map((u,i)=>`<a href="${u}" download="referencia-${i+1}.jpg"><img src="${u}" alt="Referência ${i+1}"></a>`).join("")}</div></li>`:""}<li><b>Cole no ChatGPT e envie</b> (se ele já não estiver colado).</li><li><b>Copie a resposta do ChatGPT e cole aqui embaixo.</b></li></ol>
-   <div class="bar" style="margin:8px 0"><button class="btn pri" id="gmGo">Copiar e abrir o ChatGPT</button><button class="btn" id="gmCopy">Só copiar o pedido</button></div>
+  const q=__gptLink();
+  el.querySelector(".gm-body").innerHTML=`<ol class="gm-steps"><li><b>Toque em "Copiar e abrir a conversa".</b> O pedido completo (dados do cliente, regras da TRÍADE e radar) já vai copiado e a sua conversa do ChatGPT abre.</li>${urls.length?`<li><b>Anexe ${urls.length===1?"esta imagem":"estas "+urls.length+" imagens"}</b> no ChatGPT (baixe clicando):<div class="gm-imgs">${urls.map((u,i)=>`<a href="${u}" download="referencia-${i+1}.jpg"><img src="${u}" alt="Referência ${i+1}"></a>`).join("")}</div></li>`:""}<li><b>Na conversa, cole e envie.</b></li><li><b>Copie a resposta do ChatGPT e cole aqui embaixo.</b></li></ol>
+   <div class="bar" style="margin:8px 0"><button class="btn pri" id="gmGo">Copiar e abrir a conversa</button>${urls.length&&navigator.canShare?`<button class="btn" id="gmShare">Enviar as fotos para o ChatGPT</button>`:""}<button class="btn" id="gmCopy">Só copiar o pedido</button></div>
    <details class="prev"><summary>Ver o pedido</summary><div class="out prompt" style="max-height:220px">${text.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</div></details>
    <label style="margin-top:10px">Resposta do ChatGPT<textarea id="gmAns" rows="9" placeholder="Cole aqui a resposta do ChatGPT…"></textarea></label>`;
   el.hidden=false;document.body.classList.add("gm-open");
   const close=()=>{el.hidden=true;document.body.classList.remove("gm-open");urls.forEach(u=>setTimeout(()=>URL.revokeObjectURL(u),60000))};
   const copy=()=>navigator.clipboard.writeText(text).catch(()=>{});
-  el.querySelector("#gmGo").onclick=()=>{copy();window.open(q,"_blank","noopener")};
+  el.querySelector("#gmGo").onclick=()=>{copy();window.open(q,"_blank","noopener")};const sh=el.querySelector("#gmShare");if(sh)sh.onclick=()=>__shareImgs(imgs);
   el.querySelector("#gmCopy").onclick=()=>{copy();const t=document.getElementById("toast");if(t){t.textContent="Pedido copiado.";t.classList.add("on");setTimeout(()=>t.classList.remove("on"),2500)}};
   el.querySelector("#gmOk").onclick=()=>{const v=el.querySelector("#gmAns").value.trim();if(!v){el.querySelector("#gmAns").focus();return}close();opts?.onText?.({text:v});resolve({text:v})};
   el.querySelector("#gmX").onclick=()=>{close();reject({code:"cancelled"})};
@@ -464,10 +464,26 @@ function viaManual(prompt,opts){
 }
 const __needKey=()=>{try{location.hash="#ajustes";const t=document.getElementById("toast");if(t){t.textContent="Cole a chave da OpenAI aqui em Ajustes para o ChatGPT trabalhar dentro do app.";t.classList.add("on");setTimeout(()=>t.classList.remove("on"),4000)}}catch(e){}return {code:"no_key",message:"Coloque a chave da OpenAI em Ajustes."}};
 const __badModel=e=>/model|does not exist|not found/i.test(String(e?.message||""));
-async function sample(prompt,opts={}){let c=cfg();if(!c.key)throw __needKey();try{return await viaAPI(prompt,opts,c)}catch(e){if(e?.code==="api_error"&&__badModel(e)&&window.__gptPick){await __gptPick(true);return viaAPI(prompt,opts,cfg())}throw e}}
+const __gptLink=()=>localStorage.getItem("triade-gpt-link")||"https://chatgpt.com/";
+const __shareImgs=async imgs=>{try{const fs=imgs.map((b,i)=>new File([b],`referencia-${i+1}.${(b.type||"").includes("png")?"png":"jpg"}`,{type:b.type||"image/jpeg"}));if(navigator.canShare&&navigator.canShare({files:fs}))await navigator.share({files:fs})}catch(e){}};
+function viaManualImg(prompt,blobs){return new Promise((resolve,reject)=>{const el=document.getElementById("gptModal"),urls=blobs.map(b=>URL.createObjectURL(b));
+ el.querySelector("#gmT").textContent="Gerar a imagem na sua conversa";
+ el.querySelector(".gm-body").innerHTML=`<ol class="gm-steps">${urls.length?`<li><b>Mande as ${urls.length} foto(s) de referência</b> para a conversa${navigator.canShare?" pelo botão abaixo":""}, ou baixe tocando nelas:<div class="gm-imgs">${urls.map((u,i)=>`<a href="${u}" download="referencia-${i+1}.jpg"><img src="${u}" alt="Referência ${i+1}"></a>`).join("")}</div></li>`:""}<li><b>Toque em "Copiar e abrir a conversa"</b>, cole o pedido junto com as fotos e envie.</li><li><b>Salve a imagem que o ChatGPT criar</b> e suba aqui embaixo. Ela vai para a pasta do cliente.</li></ol>
+ <div class="bar" style="margin:8px 0">${urls.length&&navigator.canShare?`<button class="btn" id="gmShare">Enviar as fotos para o ChatGPT</button>`:""}<button class="btn pri" id="gmGo">Copiar e abrir a conversa</button></div>
+ <details class="prev"><summary>Ver o pedido</summary><div class="out prompt" style="max-height:220px">${String(prompt).replace(/&/g,"&amp;").replace(/</g,"&lt;")}</div></details>
+ <label class="btn upl" style="margin-top:10px">Subir a imagem que o ChatGPT criou<input type="file" id="gmFile" accept="image/*" hidden></label><p class="note" id="gmFn"></p>`;
+ el.hidden=false;document.body.classList.add("gm-open");let file=null;
+ const close=()=>{el.hidden=true;document.body.classList.remove("gm-open");el.querySelector("#gmT").textContent="Levar para o ChatGPT";urls.forEach(u=>setTimeout(()=>URL.revokeObjectURL(u),60000))};
+ el.querySelector("#gmGo").onclick=()=>{navigator.clipboard.writeText(String(prompt)).catch(()=>{});window.open(__gptLink(),"_blank","noopener")};
+ const sh=el.querySelector("#gmShare");if(sh)sh.onclick=()=>__shareImgs(blobs);
+ el.querySelector("#gmFile").onchange=e=>{file=e.target.files[0]||null;el.querySelector("#gmFn").textContent=file?"Imagem escolhida: "+file.name+". Toque em Usar esta resposta.":""};
+ el.querySelector("#gmOk").onclick=()=>{if(!file){el.querySelector("#gmFile").click();return}close();resolve(file)};
+ el.querySelector("#gmX").onclick=()=>{close();reject({code:"cancelled",message:"Cancelado."})};
+})}
+async function sample(prompt,opts={}){let c=cfg();if(!c.key)return viaManual(prompt,opts);try{return await viaAPI(prompt,opts,c)}catch(e){if(e?.code==="api_error"&&__badModel(e)&&window.__gptPick){await __gptPick(true);return viaAPI(prompt,opts,cfg())}if(e?.code==="no_credit"||e?.code==="bad_key")return viaManual(prompt,opts);throw e}}
 sample.limits=async()=>({images:true});
 window.__gptImage=async(prompt,blobs,size)=>{
- let c=cfg();if(!c.key)throw __needKey();
+ let c=cfg();if(!c.key)return viaManualImg(prompt,blobs);
  for(let k=0;k<2;k++){c=cfg();
  const fd=new FormData();fd.append("model",c.img);fd.append("prompt",prompt);fd.append("size",size||"1024x1536");fd.append("quality","high");
  blobs.forEach((b,i)=>fd.append("image[]",b,`ref-${i+1}.${(b.type||"").includes("png")?"png":"jpg"}`));
@@ -476,6 +492,7 @@ window.__gptImage=async(prompt,blobs,size)=>{
  const b64=j.data?.[0]?.b64_json;if(!b64)throw {code:"api_error",message:"Sem imagem na resposta"};
  return b64Blob(b64,"image/png");}
 };
+{const _g=window.__gptImage;window.__gptImage=async(p,b,z)=>{try{return await _g(p,b,z)}catch(e){if(e?.code==="no_credit"||e?.code==="bad_key")return viaManualImg(p,b);throw e}}}
 
 /* ---------- backup ---------- */
 window.__backup={
@@ -575,6 +592,7 @@ window.__gptWeb=async(prompt)=>{const key=g(K.key);if(!key)throw {code:"no_key"}
  const r=await __oaiFetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},body:JSON.stringify({model:g(K.model)||"gpt-5.5",tools:[{type:"web_search"}],input:String(prompt)})});
  const j=await r.json().catch(()=>({}));if(!r.ok)throw {code:r.status===401?"bad_key":"api_error",message:j?.error?.message||("Erro "+r.status)};
  const text=j.output_text||(j.output||[]).flatMap(o=>(o.content||[]).map(c=>c.text||"")).join("\n").trim();return {text}};
+{const _w=window.__gptWeb;window.__gptWeb=async(p,o)=>{try{return await _w(p,o)}catch(e){if((e?.code==="no_credit"||e?.code==="bad_key")&&window.sample)return sample(p,o);throw e}}}
 })();
 </script>
 <script>
@@ -1386,7 +1404,7 @@ NAMES.eventos="evento";
 function ajustes(){
  const e=EMP();
  return `<div class="head"><div><h2>Ajustes</h2><p>Dados da TRÍADE para os contratos, sua assinatura, senha de acesso, Google Agenda e atualização do app.</p></div></div>
- <div class="box" style="margin-bottom:16px;border:2px solid var(--acc,#c9a227)"><h3>ChatGPT: chave da OpenAI</h3>${gptBox()}</div>
+ <div class="box" style="margin-bottom:16px;border:2px solid var(--acc,#c9a227)"><h3>ChatGPT</h3>${gptBox()}</div>
  <div class="two"><div class="stack">
   <div class="box"><h3>Dados da TRÍADE (contratada)</h3><form id="empF" onsubmit="return false">
    ${[["nome","Nome da marca","TRÍADE"],["razao","Nome completo ou razão social",""],["documento","CPF ou CNPJ",""],["responsavel","Responsável que assina","Marcos"],["endereco","Endereço completo",""],["cidade","Cidade / UF",""],["email","E-mail",""],["telefone","Telefone",""],["foro","Foro padrão dos contratos (cidade)",""]].map(([k,l,ph])=>`<label class="${["razao","endereco"].includes(k)?"w":""}">${l}<input id="e_${k}" value="${esc(e[k]||"")}" placeholder="${esc(ph)}"></label>`).join("")}
@@ -2519,7 +2537,7 @@ function imgAgent(c){
   <div class="bar" style="margin:8px 0 0"><a class="btn pri" data-iacopy="${esc(c.id)}" href="https://chatgpt.com/" target="_blank" rel="noopener">Copiar e abrir o ChatGPT</a><a class="btn" data-iacopy="${esc(c.id)}" href="https://gemini.google.com/app" target="_blank" rel="noopener">Copiar e abrir o Gemini</a></div>${iaApiOn()?"</div>":""}
  </div></div></div>`;
 }
-const iaApiOn=()=>!!(window.__gptImage&&window.__gpt&&__gpt.cfg().mode==="api"&&__gpt.cfg().key);
+const iaApiOn=()=>true;
 async function iaGen(c,o,btn){
  btn.disabled=true;btn.textContent="Gerando… (cerca de 1 minuto)";
  try{const blobs=[];for(const id of o.sel){try{const b=await (await fetch(__blob(id))).blob();if(b.size<20e6)blobs.push(b)}catch(x){}}
@@ -2604,11 +2622,17 @@ const studioReady=()=>{const L=S.pedidos.filter(p=>p.tipo?.startsWith("estudio")
 window.__tri={VP,vpFrame,vpSyncClips,planTotal,vpPlan,vpDuration,UI,vDraw,VSTY,dDirecao,dScenes,dEvents,dSound,autoPlan,novaDirecao};
 
 function gptBox(){const c=__gpt.cfg(),api=c.mode==="api";
- return `<p class="note" style="margin-top:0">Cole aqui a sua chave da OpenAI. Com ela, os agentes, o criador de imagens e o radar trabalham com o ChatGPT dentro do app.</p>
+ const lk=localStorage.getItem("triade-gpt-link")||"";
+ return `<p class="note" style="margin-top:0"><b>Sua conversa do ChatGPT (usa o seu Plus, sem custo extra).</b> Abra no ChatGPT a conversa ou o GPT que já tem o modelo da TRÍADE, copie o endereço lá de cima e cole aqui. Todo botão do app copia o pedido pronto e abre essa conversa; você cola, e traz a resposta ou a imagem de volta.</p>
+ <div class="frm2"><label class="w">Link da conversa do ChatGPT<input id="gptLink" value="${esc(lk)}" placeholder="https://chatgpt.com/g/... ou https://chatgpt.com/c/..." autocomplete="off"></label></div>
+ <div class="bar" style="margin:10px 0 0"><button class="btn pri" id="gptLinkSave">Salvar link</button>${lk?`<a class="btn" href="${esc(lk)}" target="_blank" rel="noopener">Abrir a conversa</a>`:""}</div>${lk?`<p class="note"><b>Link salvo.</b> Os agentes, as imagens e o radar abrem essa conversa.</p>`:""}
+ <details class="prev" style="margin-top:12px" ${c.key?"open":""}><summary>Opcional: chave da OpenAI (tudo automático, pago à parte)</summary>
  <div class="frm2"><label class="w">Chave da OpenAI (começa com sk-, fica só neste aparelho)<input id="oaiKey" type="password" autocomplete="off" value="${esc(c.key)}" placeholder="sk-..."></label></div>
- <div class="bar" style="margin:10px 0 0"><button class="btn pri" id="oaiSave">Salvar chave</button>${c.key?`<button class="btn" id="oaiTest">Testar</button>`:""}<a class="btn ghost" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Pegar a chave</a></div>${c.key?`<p class="note"><b>Conectado.</b> Modelos: ${esc(c.model)} (texto) e ${esc(c.img)} (imagens).</p>`:""}
+ <div class="bar" style="margin:10px 0 0"><button class="btn pri" id="oaiSave">Salvar chave</button>${c.key?`<button class="btn" id="oaiTest">Testar</button><button class="btn ghost" id="oaiDel">Tirar a chave</button>`:""}</div>${c.key?`<p class="note"><b>Chave ativa:</b> o ChatGPT responde aqui na hora e o link da conversa fica de reserva.</p>`:""}</details>
  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><p class="note" style="margin:0 0 8px">Radar de tendências: o ChatGPT pesquisa o que está em alta e todos os agentes passam a usar. Atualizado em ${esc(radarQuando())}.</p><button class="btn" id="radarUp">Atualizar o radar com o ChatGPT</button>`}
 function bindGpt(){
+ const ls=$("gptLinkSave");if(ls)ls.onclick=()=>{const v=$("gptLink").value.trim();if(v&&!/^https:\/\/(chatgpt\.com|chat\.openai\.com)\//.test(v)){toast("Cole o endereço da conversa, que começa com https://chatgpt.com/");return}if(v)localStorage.setItem("triade-gpt-link",v);else localStorage.removeItem("triade-gpt-link");toast(v?"Link salvo. Os botões do app abrem essa conversa.":"Link removido.");render()};
+ const od=$("oaiDel");if(od)od.onclick=()=>{localStorage.removeItem(__gpt.K.key);localStorage.setItem(__gpt.K.mode,"manual");toast("Chave removida. O app usa a sua conversa do ChatGPT.");render()};
  document.querySelectorAll("[data-gmode]").forEach(b=>b.onclick=()=>{localStorage.setItem(__gpt.K.mode,b.dataset.gmode);render()});
  const sv=$("oaiSave");if(sv)sv.onclick=()=>{localStorage.setItem(__gpt.K.key,$("oaiKey").value.trim());const kv=$("oaiKey").value.trim();if(!/^sk-/.test(kv)){toast("A chave começa com sk-. Confira e cole de novo.");return}localStorage.setItem(__gpt.K.mode,"api");window.__gptPick&&__gptPick(true).then(m=>{toast(m&&m.txt?`Conectado ao ChatGPT: ${m.txt}${m.img?" e "+m.img:""}.`:"Chave salva neste aparelho.");render()})};
  const ts=$("oaiTest");if(ts)ts.onclick=async()=>{ts.disabled=true;ts.textContent="Testando…";try{const r=await sample("Responda só: OK");toast("Funcionando: "+String(r.text).slice(0,40))}catch(e){toast(e?.code==="bad_key"?"Chave inválida.":"Erro: "+(e?.message||"sem resposta"))}ts.disabled=false;ts.textContent="Testar a chave"};
@@ -2721,7 +2745,7 @@ function agentes(){
   ${UI.handoff&&UI.handoff.to===a.id?`<div class="w saved nx"><span>Continuando do <b>${esc(agent(UI.handoff.from).n)}</b>: a entrega dele vai junto como base.</span><button class="btn sm ghost" id="hoX">Não usar</button></div>`:""}
   <label class="w">Pedido para o ${a.n.toLowerCase()}<textarea id="brief" placeholder="Descreva o que precisa, cole um texto ou números…">${esc(UI.brief)}</textarea></label></form>
   <div class="presets">${a.x.map((t,i)=>`<button class="chip" data-pre="${i}">${esc(t)}</button>`).join("")}</div>
-  <div class="bar" style="margin:0"><button class="btn pri" id="agRun" ${iaApp()&&!sample?"disabled":""}>Pedir ao ${esc(a.n)}</button>${UI.agCli?"":`<span class="note">Escolha o cliente para a entrega ir para a pasta dele.</span>`}<span class="note">${__gpt.cfg().mode==="api"&&__gpt.cfg().key?"O ChatGPT responde aqui na hora (API).":"O pedido vai pronto para o ChatGPT; você cola a resposta e ela fica salva aqui."}</span></div>
+  <div class="bar" style="margin:0"><button class="btn pri" id="agRun" ${iaApp()&&!sample?"disabled":""}>Pedir ao ${esc(a.n)}</button>${UI.agCli?"":`<span class="note">Escolha o cliente para a entrega ir para a pasta dele.</span>`}<span class="note">${__gpt.cfg().mode==="api"&&__gpt.cfg().key?"O ChatGPT responde aqui na hora (API).":"Abre a sua conversa do ChatGPT; você cola a resposta e ela fica salva aqui."}</span></div>
   <div class="out md" id="agOut">${UI.pedOk&&!UI.out?pedBox():UI.out?md(UI.out):`<span class="note">A resposta do ${esc(a.n.toLowerCase())} aparece aqui.</span>`}</div>
   <div id="agAct">${last?`<div class="saved"><span>✓ Salvo em <b>${esc(cliName(last.cliente))}</b> › Vídeos e roteiros</span><span class="bar" style="margin:0">${last.cliente?`<a class="btn sm" href="#c-${esc(last.cliente)}" data-ctabgo="entregas">Abrir pasta</a>`:""}<button class="btn sm pri" data-toprod="${esc(last.id)}">Transformar em produção</button>${UI.agProd?`<button class="btn sm" id="agAttach">Anexar à produção</button>`:""}<button class="btn sm ghost" id="agCopy">Copiar</button></span></div>${nextAg(a.id)?`<div class="saved nx"><span>Próxima etapa: <b>${esc(agent(nextAg(a.id)).n)}</b>, que continua deste trabalho.</span><button class="btn sm pri" id="agNext">Encaminhar para o ${esc(agent(nextAg(a.id)).n)} →</button></div>`:""}${(()=>{const k=pkgOf(UI.out);return k?`<div class="saved"><span>A equipe deixou pronto:</span><span class="bar" style="margin:0">${(k.video||k.cenas)?`<button class="btn sm pri" id="pkVid">Montar o vídeo no Criador</button>`:""}${k.imagem?`<button class="btn sm" id="pkImg">Levar a cena ao Criador de imagens</button>`:""}</span></div>`:""})()}<div class="fb"><span>Como ficou?</span><button class="btn sm" id="agOk">Aprovar</button><input id="agWhy" placeholder="O que não gostou? (opcional)"><button class="btn sm pri" id="agRedo">Genérico: refazer mais ousado</button></div>`:""}</div>
   <div><h3 style="margin:8px 0 4px">Entregas deste agente${UI.agCli?" para "+esc(cliName(UI.agCli)):""}</h3>${hist.map(e=>`<div class="row" data-ent="${esc(e.id)}"><div><b>${esc(e.titulo||"Entrega")}</b><small>${esc(cliName(e.cliente))} · ${e.criado?new Date(e.criado).toLocaleDateString("pt-BR"):""}</small></div><span class="tag" style="--c:${ECOL[e.status||"Nova"]}">${esc(e.status||"Nova")}</span></div>`).join("")||`<p class="note">Nenhuma entrega ainda.</p>`}</div>
