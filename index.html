@@ -628,6 +628,51 @@ window.__gptWeb=async(prompt)=>{const key=g(K.key);if(!key)throw {code:"no_key"}
  const text=j.output_text||(j.output||[]).flatMap(o=>(o.content||[]).map(c=>c.text||"")).join("\n").trim();return {text}};
 {const _w=window.__gptWeb;window.__gptWeb=async(p,o)=>{try{return await _w(p,o)}catch(e){if((e?.code==="no_credit"||e?.code==="bad_key")&&window.sample)return sample(p,o);throw e}}}
 })();
+
+/* ---------- link com os dados: #importar=<json compactado> ----------
+   Os dados viajam dentro do próprio link (depois do #, que nunca vai para servidor nenhum).
+   Importa uma vez por aparelho; o app da Tela de Início (que no iPhone tem armazenamento separado do Safari)
+   importa também, ou recebe o link colado no quadro "Trazer meus dados". */
+(()=>{
+const SA=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const keyOf=c=>"triade-imp-"+c.length+"-"+c.slice(-24);
+async function decode(code){const b=atob(code.replace(/-/g,"+").replace(/_/g,"/"));const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);
+ if(!window.DecompressionStream)throw new Error("Atualize o iOS para usar o link de importação.");
+ return JSON.parse(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text())}
+async function importCode(code){await window.claude.use("db");const j=await decode(code);
+ const f=new File([JSON.stringify({app:"TRIADE Studio",versao:1,docs:j.docs||{},blobs:j.blobs||{}})],"link.json",{type:"application/json"});
+ const n=await window.__backup.import(f);try{localStorage.setItem(keyOf(code),"1");localStorage.setItem("triade-imp-ok","1")}catch(e){}return n}
+window.__importLink=async txt=>{const m=String(txt||"").match(/#importar=([A-Za-z0-9_-]+)/);if(!m)throw new Error("Esse não é o link de importação.");return importCode(m[1])};
+const m=location.hash.match(/^#importar=([A-Za-z0-9_-]+)$/);
+if(m){const code=m[1],full=location.href;
+ /* para o atalho da Tela de Início abrir já com os dados */
+ try{const lk=document.querySelector('link[rel="manifest"]');if(lk)fetch(lk.href).then(r=>r.json()).then(mf=>{mf.start_url=full;mf.scope=location.origin+location.pathname;mf.icons=(mf.icons||[]).map(i=>({...i,src:new URL(i.src,lk.href).href}));lk.href=URL.createObjectURL(new Blob([JSON.stringify(mf)],{type:"application/manifest+json"}))}).catch(()=>{})}catch(e){}
+ (async()=>{let n=null;const done=localStorage.getItem(keyOf(code));
+  try{if(!done)n=await importCode(code)}catch(e){alert(e.message||"Não consegui ler o link.");return}
+  if(SA()){history.replaceState(null,"",location.pathname+"#clientes");location.reload();return}
+  const box=document.createElement("div");box.id="impBox";
+  box.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(29,20,25,.92);display:flex;align-items:center;justify-content:center;padding:22px;font-family:system-ui,-apple-system,sans-serif";
+  box.innerHTML=`<div style="background:#fff;border-radius:22px;max-width:440px;width:100%;padding:24px;color:#1d1419;line-height:1.45">
+   <div style="font-weight:800;font-size:22px;margin-bottom:6px">${n!=null?"Seus dados entraram ✓":"Seus dados já estão aqui ✓"}</div>
+   <p style="margin:0 0 14px;color:#5b4b55">Clientes, contrato, agenda, planejamento e radar. As imagens de referência ficam no backup do Drive (Ajustes › Restaurar do Drive).</p>
+   <div style="font-weight:700;margin:12px 0 6px">Para instalar no iPhone:</div>
+   <ol style="margin:0 0 14px;padding-left:20px"><li>Toque em <b>Compartilhar</b> (quadrado com a seta, embaixo).</li><li>Toque em <b>Adicionar à Tela de Início</b> › <b>Adicionar</b>.</li><li>Abra pelo ícone. Se abrir vazio, toque em <b>Colar link de importação</b>: este link já fica copiado.</li></ol>
+   <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="impCopy" style="flex:1;padding:12px;border-radius:12px;border:0;background:#482b41;color:#fff;font-weight:700;font-size:15px">Copiar link</button><button id="impGo" style="flex:1;padding:12px;border-radius:12px;border:1px solid #ddd;background:#fff;font-weight:700;font-size:15px">Ver o app</button></div></div>`;
+  document.body.appendChild(box);
+  const cp=()=>navigator.clipboard&&navigator.clipboard.writeText(full).catch(()=>{});
+  box.querySelector("#impCopy").onclick=()=>{cp();box.querySelector("#impCopy").textContent="Copiado ✓"};
+  box.querySelector("#impGo").onclick=()=>{cp();box.remove();location.hash="#clientes";setTimeout(()=>location.reload(),50)};
+ })()}
+/* app vazio: quadro "Trazer meus dados" */
+window.addEventListener("load",()=>setTimeout(async()=>{try{if(m||localStorage.getItem("triade-imp-ok"))return;const db=await window.claude.use("db");if(!db)return;
+ db.collection("clientes").onSnapshot(s=>{const n=(s.docs||s.size!=null)?(s.docs?s.docs.length:s.size):0;const old=document.getElementById("impEmpty");if(n>0){if(old)old.remove();return}if(old||sessionStorage.getItem("triade-imp-skip"))return;
+  const c=document.createElement("div");c.id="impEmpty";c.style.cssText="position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:9999;background:#fff;border-radius:18px;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:16px;font-family:system-ui,-apple-system,sans-serif;color:#1d1419;max-width:520px;margin:0 auto";
+  c.innerHTML=`<div style="font-weight:800;font-size:17px">Trazer meus dados</div><p style="margin:4px 0 10px;color:#5b4b55;font-size:14px">Copie o link de importação que o Claude mandou e toque em colar.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="impPaste" style="flex:1;padding:11px;border-radius:12px;border:0;background:#482b41;color:#fff;font-weight:700">Colar link de importação</button><button id="impX" style="padding:11px 14px;border-radius:12px;border:1px solid #ddd;background:#fff">Agora não</button></div><textarea id="impTxt" placeholder="Ou cole o link aqui" style="display:none;width:100%;margin-top:8px;min-height:70px;border-radius:10px;border:1px solid #ddd;padding:8px;font-size:13px"></textarea>`;
+  document.body.appendChild(c);
+  const go=async t=>{try{const k=await window.__importLink(t);c.innerHTML=`<b>Dados importados (${k} registros) ✓</b>`;setTimeout(()=>{location.hash="#clientes";location.reload()},900)}catch(e){alert(e.message||"Não consegui ler o link.")}};
+  c.querySelector("#impPaste").onclick=async()=>{let t="";try{t=await navigator.clipboard.readText()}catch(e){}if(/#importar=/.test(t))return go(t);const ta=c.querySelector("#impTxt");ta.style.display="block";ta.focus();ta.oninput=()=>{if(/#importar=[A-Za-z0-9_-]{20,}/.test(ta.value))go(ta.value.trim())}};
+  c.querySelector("#impX").onclick=()=>{try{sessionStorage.setItem("triade-imp-skip","1")}catch(e){}c.remove()}})}catch(e){}},1500));
+})();
 </script>
 <script>
 {
