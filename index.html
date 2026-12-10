@@ -521,13 +521,13 @@ const DELK="triade-gcal-del";
 const dels={all:()=>{try{return JSON.parse(localStorage.getItem(DELK)||"[]")}catch(e){return []}},add:id=>{const a=dels.all();if(!a.includes(id)){a.push(id);try{localStorage.setItem(DELK,JSON.stringify(a))}catch(e){}}},done:id=>{try{localStorage.setItem(DELK,JSON.stringify(dels.all().filter(x=>x!==id)))}catch(e){}}};
 /* volta do Google com o token no endereço */
 (()=>{const h=location.hash;if(!/access_token=|error=/.test(h))return;const q=new URLSearchParams(h.slice(1)),c=ls.get(),st=sessionStorage.getItem("triade-gst");
- if(q.get("access_token")&&st&&q.get("state")===st){c.token=q.get("access_token");c.exp=Date.now()+(+q.get("expires_in")||3600)*1000-60000;c.ok=1;ls.set(c);try{localStorage.setItem("triade-gcok","1")}catch(e){}}
+ if(q.get("access_token")&&st&&q.get("state")===st){c.token=q.get("access_token");if(/auth\/drive(\s|$)/.test(q.get("scope")||"")||sessionStorage.getItem("triade-gdrive-ask"))c.drive=1;sessionStorage.removeItem("triade-gdrive-ask");c.exp=Date.now()+(+q.get("expires_in")||3600)*1000-60000;c.ok=1;ls.set(c);try{localStorage.setItem("triade-gcok","1")}catch(e){}}
  else if(q.get("error")){c.err=q.get("error");ls.set(c)}
  const back=sessionStorage.getItem("triade-gback")||"#calendario";sessionStorage.removeItem("triade-gst");history.replaceState(null,"",location.pathname+location.search+back)})();
 const redirectUri=()=>location.origin+location.pathname;
 function auth(silent){const c=ls.get();if(!c.clientId)throw {code:"server_not_connected"};
  const st=Math.random().toString(36).slice(2);sessionStorage.setItem("triade-gst",st);sessionStorage.setItem("triade-gback",location.hash&&!/access_token/.test(location.hash)?location.hash:"#calendario");
- const u=new URL("https://accounts.google.com/o/oauth2/v2/auth");Object.entries({client_id:c.clientId,redirect_uri:redirectUri(),response_type:"token",scope:SCOPE,include_granted_scopes:"true",state:st,...(silent?{prompt:"none"}:{})}).forEach(([k,v])=>u.searchParams.set(k,v));
+ const u=new URL("https://accounts.google.com/o/oauth2/v2/auth");Object.entries({client_id:c.clientId,redirect_uri:redirectUri(),response_type:"token",scope:SCOPE+(c.drive||sessionStorage.getItem("triade-gdrive-ask")?" https://www.googleapis.com/auth/drive":""),include_granted_scopes:"true",state:st,...(silent?{prompt:"none"}:{})}).forEach(([k,v])=>u.searchParams.set(k,v));
  location.assign(u.toString());return new Promise(()=>{})}
 const ready=()=>{const c=ls.get();return !!(c.token&&c.exp>Date.now())};
 /* datas locais sem fuso viram RFC3339 com o fuso do aparelho */
@@ -541,6 +541,40 @@ async function g(path,opt={}){
  const j=await r.json().catch(()=>({}));if(!r.ok)throw {code:r.status>=500?"upstream_error":"tool_error",message:j?.error?.message||("HTTP "+r.status)};return j}
 const body=a=>({summary:a.summary??a.TITULO,description:a.description??a.DESCRICAO,location:a.location??a.LOCAL,start:{dateTime:rfc(a.startTime??a.INICIO),timeZone:"America/Sao_Paulo"},end:{dateTime:rfc(a.endTime??a.FIM),timeZone:"America/Sao_Paulo"},extendedProperties:{private:{triade:"1"}}});
 const cal=()=>encodeURIComponent(ls.get().cal||"primary");
+
+/* ---------- backup direto no Drive: App TRÍADE Backup › Backups ---------- */
+const DFOLDER="1tIBx47TZ-sUtxBZygbcInL64VqGbU67F",DAPI="https://www.googleapis.com/drive/v3",DUP="https://www.googleapis.com/upload/drive/v3";
+async function dg(url,opt={}){const c=ls.get();if(!c.token||c.exp<=Date.now()||!c.drive)throw {code:"needs_reauth"};
+ let r;try{r=await fetch(url,{...opt,headers:{Authorization:"Bearer "+c.token,...(opt.headers||{})}})}catch(e){throw {code:"offline",message:"Sem internet."}}
+ if(r.status===401){delete c.token;ls.set(c);throw {code:"needs_reauth"}}
+ if(r.status===403){const j=await r.clone().json().catch(()=>({}));const m=j?.error?.message||"";if(/insufficient|scope/i.test(m)){c.drive=0;ls.set(c);throw {code:"needs_reauth"}}if(/has not been used|disabled|accessNotConfigured/i.test(m))throw {code:"api_off",message:"Ligue a Google Drive API no Google Cloud (mesmo projeto do ID do cliente)."};throw {code:"forbidden",message:m||"Sem permissão no Drive."}}
+ return r}
+let folderId=null;
+async function folder(){if(folderId)return folderId;
+ try{const r=await dg(`${DAPI}/files/${DFOLDER}?fields=id,trashed`);if(r.ok){const j=await r.json();if(!j.trashed)return folderId=j.id}}catch(e){if(e.code!=="forbidden")throw e}
+ const q=encodeURIComponent("name='Backups' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+ const r=await dg(`${DAPI}/files?q=${q}&fields=files(id,name,parents)&pageSize=20`);const j=await r.json();
+ if(j.files&&j.files.length)return folderId=j.files[0].id;
+ const mk=await dg(`${DAPI}/files?fields=id`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"Backups do app TRÍADE",mimeType:"application/vnd.google-apps.folder"})});return folderId=(await mk.json()).id}
+function connectDrive(then){const c=ls.get();if(!c.clientId)throw {code:"no_google",message:"Conecte primeiro o Google em Ajustes › Google Agenda."};
+ sessionStorage.setItem("triade-gdrive-ask","1");if(then)sessionStorage.setItem("triade-gdrive-then",then);return auth(false)}
+const okDrive=()=>{const c=ls.get();return !!(c.clientId&&c.drive&&c.token&&c.exp>Date.now())};
+window.__gdrive={
+ has:()=>!!ls.get().clientId, on:()=>!!ls.get().drive, ready:okDrive, connect:connectDrive,
+ save:async(blob,name)=>{if(!okDrive())return connectDrive("save");const fid=await folder();
+  const meta={name,parents:[fid],mimeType:"application/json"};
+  const init=await dg(`${DUP}/files?uploadType=resumable&fields=id,name,webViewLink`,{method:"POST",headers:{"Content-Type":"application/json; charset=UTF-8","X-Upload-Content-Type":"application/json"},body:JSON.stringify(meta)});
+  const loc=init.headers.get("Location");let r;
+  if(loc){r=await fetch(loc,{method:"PUT",headers:{"Content-Type":"application/json"},body:blob})}
+  else{const bd="triade"+Date.now(),mp=new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n`,blob,`\r\n--${bd}--`]);r=await dg(`${DUP}/files?uploadType=multipart&fields=id,name,webViewLink`,{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+bd},body:mp})}
+  if(!r.ok){const j=await r.json().catch(()=>({}));throw {code:"upload",message:j?.error?.message||("Erro "+r.status)}}return r.json()},
+ list:async()=>{if(!okDrive())return connectDrive("list");const fid=await folder();const q=encodeURIComponent(`'${fid}' in parents and trashed=false`);
+  const r=await dg(`${DAPI}/files?q=${q}&orderBy=createdTime desc&pageSize=30&fields=files(id,name,createdTime,size)`);return (await r.json()).files||[]},
+ get:async id=>{const r=await dg(`${DAPI}/files/${encodeURIComponent(id)}?alt=media`);if(!r.ok)throw {code:"download",message:"Não consegui baixar esse backup."};const b=await r.blob();return new File([b],"backup.json",{type:"application/json"})},
+ then:()=>{if(!okDrive())return null;const t=sessionStorage.getItem("triade-gdrive-then");sessionStorage.removeItem("triade-gdrive-then");return t}
+};
+/* voltou do Google com o Drive liberado: redesenha Ajustes para continuar o que foi pedido */
+if(sessionStorage.getItem("triade-gdrive-then"))setTimeout(()=>{try{window.dispatchEvent(new HashChangeEvent("hashchange"))}catch(e){}},400);
 const GMCP={native:true,ready,
  pendingDeletes:()=>dels.all(),doneDelete:dels.done,
  listTools:async()=>{const c=ls.get();return {servers:[{server:"Google Calendar",authStatus:"unknown",tools:c.clientId?[{name:"list_events"}]:[]}]}},
@@ -1418,7 +1452,7 @@ function ajustes(){
    <p class="note">Anote a sua senha: ela fica só neste aparelho.</p></div>
 
   <div class="box"><h3>Google Agenda</h3>${gcalBox()}</div>
-  <div class="box"><h3>Backup e atualização</h3><p class="note" style="margin-top:0">No app instalado, tudo fica salvo neste aparelho e as atualizações não apagam nada. Faça um backup de vez em quando e use o mesmo arquivo para levar os dados para outro computador ou celular.</p><div class="bar" style="margin:0"><button class="btn pri" id="bkExp">Baixar backup</button><label class="btn upl">Restaurar backup<input type="file" id="bkImp" accept="application/json,.json" hidden></label></div><p class="note">Versão ${APPV}. Quando o Claude mandar uma versão nova do arquivo do app, é só substituir o arquivo antigo e abrir de novo, no mesmo navegador: os dados continuam.</p></div>
+  <div class="box"><h3>Backup e atualização</h3><p class="note" style="margin-top:0">No app instalado, tudo fica salvo neste aparelho e as atualizações não apagam nada. Faça um backup de vez em quando e use o mesmo arquivo para levar os dados para outro computador ou celular.</p><div class="bar" style="margin:0">${(()=>{try{return JSON.parse(localStorage.getItem("triade-gcal")||"{}")}catch(e){return {}}})().clientId?`<button class="btn pri" id="bkDrv">Salvar backup no Drive</button><button class="btn" id="bkDrvL">Restaurar do Drive</button>`:""}<button class="btn${(()=>{try{return JSON.parse(localStorage.getItem("triade-gcal")||"{}")}catch(e){return {}}})().clientId?"":" pri"}" id="bkExp">Baixar backup</button><label class="btn upl">Restaurar backup<input type="file" id="bkImp" accept="application/json,.json" hidden></label></div><div id="bkDrvBox"></div>${(()=>{try{return JSON.parse(localStorage.getItem("triade-gcal")||"{}")}catch(e){return {}}})().clientId?`<p class="note">${(()=>{try{return JSON.parse(localStorage.getItem("triade-gcal")||"{}")}catch(e){return {}}})().drive?"Os backups vão para o Drive em <b>App TRÍADE Backup › Backups</b>.":"Na primeira vez, o Google pede para liberar o Drive. Se aparecer \"app não verificado\", toque em Avançado › Continuar."}</p>`:`<p class="note">Para salvar direto no Drive, conecte o Google em Ajustes › Google Agenda.</p>`}<p class="note">Versão ${APPV}. Quando o Claude mandar uma versão nova do arquivo do app, é só substituir o arquivo antigo e abrir de novo, no mesmo navegador: os dados continuam.</p></div>
  </div></div>`;
 }
 function bindAjustes(){
@@ -2883,6 +2917,14 @@ function bindGpt(){
  const ts=$("oaiTest");if(ts)ts.onclick=async()=>{ts.disabled=true;ts.textContent="Testando…";try{const r=await sample("Responda só: OK");toast("Funcionando: "+String(r.text).slice(0,40))}catch(e){toast(e?.code==="bad_key"?"Chave inválida.":"Erro: "+(e?.message||"sem resposta"))}ts.disabled=false;ts.textContent="Testar a chave"};
  const ru=$("radarUp");if(ru)ru.onclick=async()=>{try{const r=await (__gpt.cfg().mode==="api"&&__gpt.cfg().key&&window.__gptWeb?__gptWeb:sample)(`Você é o pesquisador de tendências da agência TRÍADE (social media e vídeo, Minas Gerais, Brasil). Hoje é ${new Date().toLocaleDateString("pt-BR",{day:"2-digit",month:"long",year:"numeric"})}. PESQUISE NA INTERNET o que está em alta AGORA no Reels do Instagram e no TikTok (formatos, transições, áudios, memes desta semana), datas e oportunidades dos próximos 15 dias no Brasil, e o que funciona nos nichos dos clientes: ${S.clientes.filter(c=>c.situacao==="Ativo").map(c=>c.nome+" ("+(c.segmento||"")+")").join(", ")}.\n\nEscreva em português do Brasil, em markdown curto (máx. 700 palavras), com as seções: ### Momento, ### Tendências da semana (o que é, como funciona, se está subindo ou saturando), ### O que o algoritmo e o público estão premiando, ### Por nicho (uma ideia concreta para cada cliente, como adaptar sem copiar), ### Fontes desta atualização. Só fatos da pesquisa; não invente números nem perfis. Sem tabelas.`,{web:true});await db.doc("config/radar").set({data:new Date().toLocaleDateString("pt-BR"),atualizado:now(),texto:String(r.text)});toast("Radar atualizado. Os agentes já usam.")}catch(e){if(e?.code!=="cancelled")toast("Não foi possível atualizar o radar.")}};
  const be=$("bkExp");if(be)be.onclick=async()=>{be.disabled=true;try{const b=await __backup.export();await saveFile(b,`TRIADE-backup-${TODAY}.json`)}catch(e){toast("Falha ao gerar o backup.")}be.disabled=false};
+ const drvErr=e=>toast(e?.message||"Não consegui falar com o Drive. Tente de novo.");
+ const drvSave=async btn=>{if(btn)btn.disabled=true;try{const b=await __backup.export();const d=new Date(),p2=n=>String(n).padStart(2,"0");const r=await __gdrive.save(b,`TRIADE-backup-${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}-${p2(d.getHours())}h${p2(d.getMinutes())}.json`);if(r&&r.name)toast("Backup salvo no Drive: "+r.name)}catch(e){drvErr(e)}if(btn)btn.disabled=false};
+ const drvList=async()=>{const box=$("bkDrvBox");if(!box)return;box.innerHTML=`<p class="note">Buscando os backups no Drive…</p>`;try{const fs=await __gdrive.list();if(!Array.isArray(fs))return;
+  box.innerHTML=fs.length?`<div class="stack" style="margin-top:10px">${fs.map(f=>`<div class="bar" style="margin:0;justify-content:space-between"><span>${esc(f.name)} <span class="note">· ${new Date(f.createdTime).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}${f.size?" · "+(f.size/1048576).toFixed(1)+" MB":""}</span></span><button class="btn sm" data-drvget="${esc(f.id)}">Restaurar este</button></div>`).join("")}</div>`:`<p class="note">Ainda não tem backup na pasta Backups.</p>`;
+  box.querySelectorAll("[data-drvget]").forEach(b=>b.onclick=async()=>{if(!confirm("Restaurar este backup? Os dados dele entram no app; o que já está aqui não é apagado."))return;b.disabled=true;try{const f=await __gdrive.get(b.dataset.drvget);const n=await __backup.import(f);toast(`Backup restaurado (${n} registros).`);setTimeout(()=>location.reload(),900)}catch(e){drvErr(e);b.disabled=false}})}catch(e){box.innerHTML="";drvErr(e)}};
+ const bd=$("bkDrv");if(bd)bd.onclick=()=>drvSave(bd).catch(drvErr);
+ const bl=$("bkDrvL");if(bl)bl.onclick=()=>drvList().catch(drvErr);
+ if(window.__gdrive){const t=__gdrive.then();if(t==="save")setTimeout(()=>drvSave($("bkDrv")),300);else if(t==="list")setTimeout(drvList,300)}
  const bi=$("bkImp");if(bi)bi.onchange=async()=>{const f=bi.files[0];if(!f)return;try{const n=await __backup.import(f);toast(`Backup restaurado (${n} registros).`);setTimeout(()=>location.reload(),900)}catch(e){toast("Arquivo de backup inválido.")}};
 }
 async function imgApi(cid){
